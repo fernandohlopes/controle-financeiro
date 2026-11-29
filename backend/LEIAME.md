@@ -9,6 +9,13 @@ Ele **não** é publicado pelo GitHub — para atualizar:
 
 A senha nunca fica neste arquivo: `definirAcesso` guarda só o hash nas Propriedades do script.
 
+## Data da compra na importação (novembro/2026)
+
+A importação guarda o dia de cada compra (coluna `data_compra` em
+Lancamentos), para não confundir compras iguais no mesmo mês. Cole este
+`Code.gs`, publique uma **nova versão** e rode **`setupPlanilha`** uma vez.
+Sem isso, o app avisa na importação e a data não fica guardada.
+
 ## Data de vencimento das contas (novembro/2026)
 
 Contas sem cartão podem ter **data de vencimento**. Para a data ficar guardada

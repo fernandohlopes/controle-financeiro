@@ -627,6 +627,7 @@ details.filtros-box[open]>summary::after{content:'−'}
 .imp-st.corrigir{color:var(--amber);background:rgba(251,191,36,.1)}
 .imp-st.duvida{color:var(--gold2);background:var(--gold-dim)}
 .imp-obs{color:var(--text3)}
+.imp-data{font-size:.72rem;color:var(--text3);font-weight:400;margin-left:4px}
 .imp-modo{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:.8rem;color:var(--text2);margin:10px 0 2px}
 .imp-modo>span{color:var(--text3)}
 .imp-modo label{display:flex;align-items:center;gap:6px;cursor:pointer}
@@ -1882,12 +1883,13 @@ function mapFromAPI(r){
     grupoId:String(r.grupo_id||r.id),
     pago:String(r.pago==null?'':r.pago).trim().toLowerCase()==='sim',
     pagoEm:String(r.pago_em||'').substring(0,10),
-    vencimento:ehDataISO(String(r.vencimento||'').slice(0,10))?String(r.vencimento).slice(0,10):''};
+    vencimento:ehDataISO(String(r.vencimento||'').slice(0,10))?String(r.vencimento).slice(0,10):'',
+    dataCompra:ehDataISO(String(r.data_compra||'').slice(0,10))?String(r.data_compra).slice(0,10):''};
 }
 const paraAPI=i=>({id:i.id,desc:i.desc,mesDate:i.mesChave+'-01',valor:i.valor,
   responsavel:i.responsavel,cartao:i.cartao,categoria:i.categoria,
   parcelas:i.parcelas,parcelaAtual:i.parcelaAtual,grupoId:i.grupoId,
-  pago:!!i.pago,pagoEm:i.pagoEm||'',vencimento:semCartaoL(i)?(i.vencimento||''):''});
+  pago:!!i.pago,pagoEm:i.pagoEm||'',vencimento:semCartaoL(i)?(i.vencimento||''):'',dataCompra:i.dataCompra||''});
 /* Cobranças fixas: a regra vive na aba Recorrentes; o lançamento de cada
    mês é materializado pelo servidor e chega como lançamento comum. */
 function mapRecFromAPI(r){
@@ -3463,6 +3465,19 @@ function nomesParecidos(a,b){
   const comuns=ta.filter(w=>tb.some(x=>x===w||(w.length>=5&&x.length>=5&&(x.startsWith(w)||w.startsWith(x))))).length;
   return comuns>=Math.min(2,ta.length,tb.length);
 }
+/* "12/11" ou "12/11/2026" → "2026-11-12". Sem ano: o do mês da fatura
+   (compra de dezembro numa fatura de janeiro fica no ano anterior). */
+function dataDaLista(txt,mesFatura){
+  const m=String(txt||'').match(/^(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?$/);
+  if(!m||!mesFatura)return'';
+  const dia=+m[1], mes=+m[2], fa=+mesFatura.slice(0,4), fm=+mesFatura.slice(5,7);
+  if(!(dia>=1&&dia<=31&&mes>=1&&mes<=12))return'';
+  let ano=m[3]?(+m[3]<100?2000+ +m[3]:+m[3]):fa;
+  if(!m[3]){if(mes-fm>6)ano--;else if(fm-mes>6)ano++;}
+  const d=new Date(ano,mes-1,dia);
+  if(d.getMonth()!==mes-1)return'';
+  return `${ano}-${pad2(mes)}-${pad2(dia)}`;
+}
 function lerImportacao(texto,parcial=false){
   const itens=[],avisos=[];let cartao=null,mes=null,parcialNoTexto=false;
   String(texto||'').split(/\r?\n/).forEach((bruta,num)=>{
@@ -3479,12 +3494,12 @@ function lerImportacao(texto,parcial=false){
     if(!mes||!cartao){avisos.push(`Linha ${num+1}: falta a linha "#FATURA cartão AAAA-MM" antes dos itens.`);return;}
     let it;
     if(ln.includes('|')){
-      const [d,v,c,pp,parc]=ln.split('|').map(x=>(x||'').trim());
+      const [d,v,c,pp,parc,dt]=ln.split('|').map(x=>(x||'').trim());
       const valor=parseValor(v);
       const pessoas=(pp||'').split('+').map(acharPessoaNome).filter(Boolean);
       const m=(parc||'').match(/^(\d{1,2})\s*\/\s*(\d{1,2})$/);
       it={desc:d,valor,categoria:acharCategoriaNome(c),catTexto:c,pessoas:[...new Set(pessoas)],
-        parcelaAtual:m?+m[1]:1,parcelas:m?+m[2]:1};
+        parcelaAtual:m?+m[1]:1,parcelas:m?+m[2]:1,data:dataDaLista(dt,mes)};
       if(pp&&!pessoas.length)avisos.push(`Linha ${num+1}: pessoa "${pp}" não cadastrada — ficou como sua.`);
     }else{
       const r=interpretarFrase(ln);
@@ -3519,12 +3534,15 @@ function classificarImportacao(itens,parcial=false){
   const livre=g=>g.itens.every(l=>!usados.has(l.id));
   const marca=g=>g.itens.forEach(l=>usados.add(l.id));
   const quase=(a,b)=>Math.abs(a-b)<0.01;
+  // as duas com data e datas diferentes: são compras diferentes (99, Uber, café...)
+  // (só à vista: parcelada já se distingue pela parcela, e o banco pode mudar a data a cada mês)
+  const dataBate=(it,l)=>it.parcelas>1||!it.data||!l.dataCompra||l.dataCompra===it.data;
   const gruposDe=lst=>{
     const grupos={};
     lst.forEach(l=>{const k=chaveDesc(semDiv(l.desc))+'|'+(ehDividido(l)?'div':l.id);(grupos[k]=grupos[k]||[]).push(l);});
     return Object.values(grupos).map(g=>({itens:g,desc:semDiv(g[0].desc),total:r2(somaValores(g))}));
   };
-  const candidatos=it=>gruposDe(S.lancamentos.filter(l=>!usados.has(l.id)&&l.cartao===it.cartao&&l.mesChave===it.mesChave&&
+  const candidatos=it=>gruposDe(S.lancamentos.filter(l=>!usados.has(l.id)&&dataBate(it,l)&&l.cartao===it.cartao&&l.mesChave===it.mesChave&&
       (it.parcelas>1?(l.parcelas===it.parcelas&&l.parcelaAtual===it.parcelaAtual):l.parcelas<=1)));
   const define=(it,status,g)=>{
     it.status=status;marca(g);
@@ -3556,7 +3574,7 @@ function classificarImportacao(itens,parcial=false){
     }
     // 5) mesmo valor, nome diferente (mesmo cartão e mês, qualquer parcela)
     const mesmoValor=lista.find(g=>quase(g.total,it.valor))||
-      gruposDe(S.lancamentos.filter(l=>!usados.has(l.id)&&l.cartao===it.cartao&&l.mesChave===it.mesChave)).find(g=>quase(g.total,it.valor));
+      gruposDe(S.lancamentos.filter(l=>!usados.has(l.id)&&dataBate(it,l)&&l.cartao===it.cartao&&l.mesChave===it.mesChave)).find(g=>quase(g.total,it.valor));
     if(mesmoValor){
       define(it,'duvida',mesmoValor);
       // mesma parcela atual, total diferente (3/12 no app, 3/10 no banco):
@@ -3623,7 +3641,7 @@ function renderImportacao(){
     const regra=it.status==='corrigir'&&it.alvo.itens.length===1?regraDe(it.alvo.itens[0]):null;
     it.regraFixa=regra||null;if(regra&&it.atualizaFixa===undefined)it.atualizaFixa=true;
     const fixaTxt=regra?`<label class="imp-fixa"><input type="checkbox" class="imp-fixa-check" data-i="${i}"${it.atualizaFixa?' checked':''}> preço da fixa mudou: usar ${fmt(it.valor)} nos próximos meses</label>`:'';
-    if(it.status==='igual')st=`<span class="imp-st igual">✓ Já lançado</span>${comoNome}`;
+    if(it.status==='igual')st=`<span class="imp-st igual">✓ Já lançado</span>${comoNome} <span class="imp-escolha"><button data-imp="outro" data-i="${i}">É outra compra</button></span>`;
     if(it.status==='corrigir')st=`<span class="imp-st corrigir">Corrigir valor</span> <span class="imp-obs">${fmt(it.alvo.total)} → ${fmt(it.valor)}</span>${comoNome}${fixaTxt}`;
     if(it.status==='duvida')st=`<span class="imp-st duvida">Parece "${esc(it.alvo.desc)}"</span>
       <span class="imp-escolha"><button class="${it.ehOutro?'':'on'}" data-imp="mesmo" data-i="${i}">É o mesmo</button><button class="${it.ehOutro?'on':''}" data-imp="outro" data-i="${i}">É outro</button></span>${it.ajustaN?`<span class="imp-obs">é o mesmo → passa de ${pad2(it.alvo.itens[0].parcelas)} para ${pad2(it.parcelas)} parcelas</span>`:''}`;
@@ -3631,7 +3649,7 @@ function renderImportacao(){
     return `<div class="imp-linha ${it.status}${it.incluir?'':' fora'}">
       ${podeMarcar?`<input type="checkbox" class="imp-check" data-i="${i}" ${it.incluir?'checked':''} aria-label="Incluir ${esc(it.desc)}">`:'<span class="imp-check-vazio"></span>'}
       <div class="imp-info">
-        <div class="imp-desc"><span class="ico-inline" aria-hidden="true">${iconeCategoria(it.categoria||'')}</span>${esc(it.desc)}${parc}</div>
+        <div class="imp-desc"><span class="ico-inline" aria-hidden="true">${iconeCategoria(it.categoria||'')}</span>${esc(it.desc)}${parc}${it.data?` <span class="imp-data">${esc(diaMes(it.data))}</span>`:''}</div>
         <div class="imp-meta">
           ${it.status==='novo'?`<select class="imp-cat${it.categoria?'':' falta'}" data-i="${i}" aria-label="Categoria">${it.categoria?'':'<option value="" selected disabled>escolha a categoria</option>'}${catOpts(it.categoria)}</select>`:esc(it.categoria||it.catTexto||'')}
           · ${it.status==='novo'?`<select class="imp-pes" data-i="${i}" aria-label="De quem é">${opcoesPessoa(it.pessoas)}</select>`:esc(quem)+(it.pessoas.length>1?' (dividido)':'')}
@@ -3644,7 +3662,7 @@ function renderImportacao(){
   // redesenhar não pode perder o lugar: guarda a rolagem da lista e da página
   const listaAntes=el.querySelector('.imp-lista'), rolLista=listaAntes?listaAntes.scrollTop:0, rolPag=window.scrollY;
   setHtml(el,(itens.length?`<div class="imp-cab"><b>${esc(fatura)}</b><span>${cont.novo} novo(s) · ${cont.igual} já lançado(s) · ${cont.corrigir} a corrigir${cont.duvida?` · ${cont.duvida} para decidir`:''}</span></div>`:'')+
-    (avisos.length?`<div class="imp-avisos">${avisos.map(a=>`<div>⚠ ${esc(a)}</div>`).join('')}</div>`:'')+
+    ((avisos.length||(S.servidorV<4&&itens.some(i=>i.data)))?`<div class="imp-avisos">${avisos.map(a=>`<div>⚠ ${esc(a)}</div>`).join('')}${S.servidorV<4&&itens.some(i=>i.data)?'<div>⚠ Para guardar a data das compras (e não confundir compras iguais), atualize o Code.gs (veja o LEIAME).</div>':''}</div>`:'')+
     (impParcial?'':faltamFixas(itens))+
     `<div class="imp-lista">${linhas}</div>`);
   const listaDepois=el.querySelector('.imp-lista');if(listaDepois)listaDepois.scrollTop=rolLista;
@@ -3682,7 +3700,7 @@ function salvarImportacao(){
     if(it.status==='corrigir'){
       // mantém a divisão: o novo valor é repartido entre as mesmas pessoas
       const g=it.alvo.itens, cotas=dividirValor(it.valor,g.length);
-      g.forEach((l,k)=>correcoes.push([l,{...l,valor:cotas[k]}]));
+      g.forEach((l,k)=>correcoes.push([l,{...l,valor:cotas[k],dataCompra:l.dataCompra||it.data||''}]));
       return;
     }
     const [ano,mes]=it.mesChave.split('-').map(Number);
@@ -3692,7 +3710,7 @@ function salvarImportacao(){
     it.pessoas.forEach((pessoa,k)=>{
       const valores=Array.from({length:it.parcelas},()=>cotas[k]);
       novos.push(...gerarParcelas(div?it.desc+' (Div.)':it.desc,mes,ano,valores,pessoa,it.cartao,it.categoria,op,div?`${base}-${k+1}`:base)
-        .map(l=>({...l,pago:false,pagoEm:''})));
+        .map(l=>({...l,pago:false,pagoEm:'',dataCompra:it.data||''})));
     });
   });
   if(!novos.length&&!correcoes.length&&!apagar.length)return;
@@ -3775,7 +3793,9 @@ function csvParaLista(texto,nomeArquivo){
     // "Loja X - Parcela 2/10"
     const m=desc0.match(/^(.*?)[\s\-–]*parcela\s+(\d{1,2})\s*\/\s*(\d{1,2})\s*$/i);
     const desc=(m?m[1]:desc0).replace(/\s+/g,' ').trim();
-    compras.push({desc,valor,parc:m?`${pad2(+m[2])}/${pad2(+m[3])}`:''});
+    const dc=iData>=0?String(l[iData]||'').trim().match(/^(\d{4})-(\d{2})-(\d{2})$|^(\d{2})\/(\d{2})\/(\d{4})$/):null;
+    const data=dc?(dc[1]?`${dc[3]}/${dc[2]}/${dc[1]}`:`${dc[4]}/${dc[5]}/${dc[6]}`):'';
+    compras.push({desc,valor,parc:m?`${pad2(+m[2])}/${pad2(+m[3])}`:'',data});
   });
   if(!mes){
     const ft=ultimaData&&faturaDoCartao(cartao,ultimaData);
@@ -3785,7 +3805,7 @@ function csvParaLista(texto,nomeArquivo){
     const h=sugestaoDoHistorico(c.desc);
     const cat=(h&&h.categoria)||categoriaPorDica(c.desc)||'';
     const pessoa=h&&h.responsavel?primeiroNome(h.responsavel):(pessoaPrincipal?primeiroNome(pessoaPrincipal):'');
-    return `${c.desc} | ${fmtNum(c.valor)} | ${cat} | ${pessoa}${c.parc?' | '+c.parc:''}`;
+    return `${c.desc} | ${fmtNum(c.valor)} | ${cat} | ${pessoa}${c.parc||c.data?' | '+c.parc:''}${c.data?' | '+c.data:''}`;
   });
   return{texto:[`#FATURA ${cartao} ${mes}`,...linhas,...fora].join('\n'),qtd:compras.length,fora:fora.length,cartao,mes};
 }

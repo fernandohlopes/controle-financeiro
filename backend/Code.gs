@@ -71,11 +71,12 @@ const SHEET_ACERTOS     = 'Acertos';
 const SHEET_EMPRESTIMOS = 'Emprestimos';
 
 // vencimento: AAAA-MM-DD, só para conta sem cartão (cartão usa o vencimento da fatura)
-const COLUNAS_LANCAMENTOS = ['id','descricao','mes','valor','responsavel','cartao','categoria','parcelas','parcela_atual','grupo_id','pago','pago_em','vencimento'];
+// data_compra: dia da compra (vem da importação); separa compras iguais no mesmo mês
+const COLUNAS_LANCAMENTOS = ['id','descricao','mes','valor','responsavel','cartao','categoria','parcelas','parcela_atual','grupo_id','pago','pago_em','vencimento','data_compra'];
 // dia_vencimento: dia do mês em que a conta fixa vence (0 = sem data)
 const COLUNAS_RECORRENTES = ['id','descricao','valor','responsavel','cartao','categoria','mes_inicio','mes_fim','ativa','ultimo_mes','dia_vencimento'];
 // O app lê este número para saber o que o servidor já sabe guardar.
-const VERSAO_SERVIDOR = 3;
+const VERSAO_SERVIDOR = 4;
 const COLUNAS_CATEGORIAS  = ['id','nome','limite','icone'];
 const COLUNAS_CARTOES     = ['id','nome','fechamento','vencimento'];
 const COLUNAS_ACERTOS     = ['mes','pessoa','valor','recebido_em','perdoado'];
@@ -149,7 +150,7 @@ function garantirColunas(nomeAba, colunas) {
     mudou = true;
   }
   if (mudou) {
-    if (nomeAba === SHEET_LANCAMENTOS) sheet.getRange('K2:M').setNumberFormat('@');
+    if (nomeAba === SHEET_LANCAMENTOS) sheet.getRange('K2:N').setNumberFormat('@');
     if (nomeAba === SHEET_CATEGORIAS) sheet.getRange('C2:C').setNumberFormat('0.00');
   }
   return mudou;
@@ -166,7 +167,7 @@ function criarAba(ss, nome, cabecalhos) {
   // Colunas de texto precisam ser TEXTO: senão o Sheets transforma o mês em
   // data (que escorrega conforme o fuso) e uma descrição "3/4" também.
   if (nome === SHEET_LANCAMENTOS) {
-    sheet.getRangeList(['A2:C', 'E2:G', 'J2:M']).setNumberFormat('@');
+    sheet.getRangeList(['A2:C', 'E2:G', 'J2:N']).setNumberFormat('@');
     sheet.getRange('D2:D').setNumberFormat('0.00');
   } else if (nome === SHEET_CATEGORIAS) {
     sheet.getRange('A2:B').setNumberFormat('@');
@@ -635,11 +636,11 @@ function addLancamentos(itens) {
       texto(it.cartao), texto(it.categoria), parseInt(it.parcelas, 10) || 1,
       parseInt(it.parcelaAtual, 10) || 1, texto(it.grupoId || it.id),
       it.pago ? 'sim' : '', it.pago ? (dataValida(it.pagoEm) || hojeISO()) : '',
-      vencimentoValido(it.vencimento)
+      vencimentoValido(it.vencimento), vencimentoValido(it.dataCompra)
     ];
   });
   const inicio = sheet.getLastRow() + 1, fim = inicio + linhas.length - 1;
-  sheet.getRangeList(['A' + inicio + ':C' + fim, 'E' + inicio + ':G' + fim, 'J' + inicio + ':M' + fim])
+  sheet.getRangeList(['A' + inicio + ':C' + fim, 'E' + inicio + ':G' + fim, 'J' + inicio + ':N' + fim])
        .setNumberFormat('@');
   sheet.getRange(inicio, 1, linhas.length, COLUNAS_LANCAMENTOS.length).setValues(linhas);
   return { ok: true, gravados: linhas.length };
@@ -686,6 +687,10 @@ function updateLancamento(item) {
   if (item.vencimento !== undefined) {
     garantirColunasLancamentos();
     sheet.getRange(linha, 13).setNumberFormat('@').setValue(vencimentoValido(item.vencimento));
+  }
+  if (item.dataCompra !== undefined) {
+    garantirColunasLancamentos();
+    sheet.getRange(linha, 14).setNumberFormat('@').setValue(vencimentoValido(item.dataCompra));
   }
   return { ok: true };
 }

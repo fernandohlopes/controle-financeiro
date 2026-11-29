@@ -207,12 +207,12 @@ document.getElementById('app').addEventListener('load',()=>{
     `);
     confere('csv: cabeçalho com cartão e mês das compras', no(`__csv.texto.split('\\n')[0]`), '#FATURA Nubank 2026-11');
     confere('csv: compras e estornos/pagamentos de fora', no(`[__csv.qtd,__csv.fora]`), [3,2]);
-    confere('csv: pessoa e categoria pelo histórico', no(`__csv.texto.split('\\n')[1]`), 'Academia Fit | 119,90 | Saúde | Cintia');
-    confere('csv: parcela separada da descrição (histórico: da Cintia)', no(`__csv.texto.split('\\n')[2]`), 'Mesa e Sofa | 1.001,79 | Eletrônicos | Cintia | 08/10');
-    confere('csv: categoria por palavra-chave', no(`__csv.texto.split('\\n')[3]`), 'Mercado Assai | 389,90 | Supermercados | Fernando');
+    confere('csv: pessoa e categoria pelo histórico', no(`__csv.texto.split('\\n')[1]`), 'Academia Fit | 119,90 | Saúde | Cintia |  | 05/11/2026');
+    confere('csv: parcela separada da descrição (histórico: da Cintia)', no(`__csv.texto.split('\\n')[2]`), 'Mesa e Sofa | 1.001,79 | Eletrônicos | Cintia | 08/10 | 06/11/2026');
+    confere('csv: categoria por palavra-chave', no(`__csv.texto.split('\\n')[3]`), 'Mercado Assai | 389,90 | Supermercados | Fernando |  | 08/11/2026');
     confere('csv: lista lida pelo importador', no(`lerImportacao(__csv.texto).itens.map(i=>[i.desc,i.valor,i.pessoas.join('+'),i.parcelaAtual])`),
       [['Academia Fit',119.9,'Cintia Muniz',1],['Mesa e Sofa',1001.79,'Cintia Muniz',8],['Mercado Assai',389.9,'Fernando Lopes',1]]);
-    confere('csv: separador ; e valor com vírgula', no(`csvParaLista('data;descrição;valor\\n05/11/2026;Padaria;12,50','fatura.csv').texto.split('\\n')[1]`), 'Padaria | 12,50 | Lanches | Fernando');
+    confere('csv: separador ; e valor com vírgula', no(`csvParaLista('data;descrição;valor\\n05/11/2026;Padaria;12,50','fatura.csv').texto.split('\\n')[1]`), 'Padaria | 12,50 | Lanches | Fernando |  | 05/11/2026');
 
     // adiantar parcelas: as últimas saem dos meses seguintes e entram no mês pago
     no(`
@@ -278,6 +278,19 @@ document.getElementById('app').addEventListener('load',()=>{
     no(`S.lancamentos=S.lancamentos.filter(l=>l.grupoId!=='vv');outbox=[];`);
     confere('fixa: dia do vencimento vai para a regra', no(`[recParaAPI({id:'r',cartao:'Sem cartão',mesInicio:'2026-11',diaVenc:10}).diaVenc,recParaAPI({id:'r',cartao:'Nubank',mesInicio:'2026-11',diaVenc:10}).diaVenc,mapRecFromAPI({id:'r',dia_vencimento:'12'}).diaVenc]`), [10,0,12]);
 
+    // data da compra: separa compras iguais no mesmo mês (99, Uber...)
+    confere('data da lista: dd/mm vira data no ano certo', no(`[dataDaLista('12/11','2026-11'),dataDaLista('28/12','2027-01'),dataDaLista('31/02','2026-02'),dataDaLista('05/01/2027','2026-12'),dataDaLista('','2026-11')]`), ['2026-11-12','2026-12-28','','2027-01-05','']);
+    no(`S.lancamentos.push(
+      {id:'dc1',desc:'99',mesChave:'2026-12',valor:12.5,responsavel:'Fernando Lopes',cartao:'Hipercard',categoria:'Lanches',parcelas:1,parcelaAtual:1,grupoId:'dc1',pago:false,dataCompra:'2026-12-10'},
+      {id:'dc2',desc:'Café Central',mesChave:'2026-12',valor:8,responsavel:'Fernando Lopes',cartao:'Hipercard',categoria:'Lanches',parcelas:1,parcelaAtual:1,grupoId:'dc2',pago:false},
+      {id:'dc3',desc:'Loja Teste',mesChave:'2026-12',valor:50,responsavel:'Fernando Lopes',cartao:'Hipercard',categoria:'Lanches',parcelas:5,parcelaAtual:2,grupoId:'dc3',pago:false,dataCompra:'2026-10-03'});`);
+    confere('data: mesma compra no mesmo dia = já lançado; outro dia = nova', no(`lerImportacao(['#FATURA Hipercard 2026-12','99 | 12,50 | Lanches | Fernando | | 10/12','99 | 12,50 | Lanches | Fernando | | 14/12'].join(String.fromCharCode(10)),true).itens.map(i=>i.status)`), ['igual','novo']);
+    confere('data: lançamento antigo sem data continua casando', no(`lerImportacao(['#FATURA Hipercard 2026-12','Café Central | 8,00 | Lanches | Fernando | | 20/12'].join(String.fromCharCode(10)),true).itens[0].status`), 'igual');
+    confere('data: parcelada casa pela parcela mesmo com outra data', no(`lerImportacao(['#FATURA Hipercard 2026-12','Loja Teste | 50,00 | Lanches | Fernando | 02/05 | 03/11'].join(String.fromCharCode(10))).itens[0].status`), 'igual');
+    confere('data: vai para a planilha', no(`paraAPI({id:'x',cartao:'Hipercard',dataCompra:'2026-12-10'}).dataCompra`), '2026-12-10');
+    confere('data: lê da planilha', no(`mapFromAPI({id:1,mes:'2026-12-01',data_compra:'2026-12-10'}).dataCompra`), '2026-12-10');
+    confere('CSV do Nubank leva a data', no(`csvParaLista(['date,title,amount','2026-11-12,99,12.50'].join(String.fromCharCode(10)),'Nubank_2026-12-08.csv').texto.split(String.fromCharCode(10))[1].endsWith('| 12/11/2026')`), true);
+    no(`S.lancamentos=S.lancamentos.filter(l=>!/^dc/.test(l.id));`);
     // terminam neste mês: só a última parcela (N/N) de compra em 2x ou mais
     no(`S.lancamentos.push(
       ...[1,2,3,4].map(k=>({id:'t1'+k,desc:'Geladeira',mesChave:chaveDesloc('2026-08',k-1),valor:200,responsavel:'Fernando Lopes',cartao:'Nubank',categoria:'Casa',parcelas:4,parcelaAtual:k,grupoId:'T1',pago:false})),
