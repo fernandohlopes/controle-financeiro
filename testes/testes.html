@@ -291,6 +291,41 @@ document.getElementById('app').addEventListener('load',()=>{
     confere('data: lê da planilha', no(`mapFromAPI({id:1,mes:'2026-12-01',data_compra:'2026-12-10'}).dataCompra`), '2026-12-10');
     confere('CSV do Nubank leva a data', no(`csvParaLista(['date,title,amount','2026-11-12,99,12.50'].join(String.fromCharCode(10)),'Nubank_2026-12-08.csv').texto.split(String.fromCharCode(10))[1].endsWith('| 12/11/2026')`), true);
     no(`S.lancamentos=S.lancamentos.filter(l=>!/^dc/.test(l.id));`);
+    // mês em aberto: só vira quando o anterior está todo pago
+    no(`window.__s0=S.lancamentos;S.lancamentos=[{id:'ma1',desc:'Luz',mesChave:chaveDesloc(chaveHoje(),-1),valor:100,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Lanches',parcelas:1,parcelaAtual:1,grupoId:'ma1',pago:false}];`);
+    confere('mês em aberto: conta do mês anterior sem pagar segura o mês', no(`mesEmAberto()===chaveDesloc(chaveHoje(),-1)`), true);
+    no(`S.lancamentos[0].pago=true;`);
+    confere('mês em aberto: tudo pago, vira para o mês atual', no(`mesEmAberto()===chaveHoje()`), true);
+    no(`S.lancamentos=__s0;`);
+    no(`renderResumo()`);
+    confere('lista de meses do menor para o maior', no(`(()=>{const o=[...$('resumo-mes-filtro').options].slice(1).map(x=>x.value);return o.length>1&&o.every((v,i)=>!i||o[i-1]<v)})()`), true);
+
+    // fatura inteira: o que está no app e não veio na fatura
+    no(`window.__s0=S.lancamentos;S.lancamentos=[
+      {id:'sb1',desc:'Mercado',mesChave:'2026-10',valor:100,responsavel:'Fernando Lopes',cartao:'Hipercard',categoria:'Lanches',parcelas:1,parcelaAtual:1,grupoId:'sb1',pago:false},
+      {id:'sb2',desc:'Netflix',mesChave:'2026-10',valor:44.9,responsavel:'Fernando Lopes',cartao:'Hipercard',categoria:'Lanches',parcelas:1,parcelaAtual:1,grupoId:'REC-r1',pago:false},
+      {id:'sb3',desc:'Padaria',mesChave:'2026-10',valor:9,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Lanches',parcelas:1,parcelaAtual:1,grupoId:'sb3',pago:false}];
+      outbox=[];impParcial=false;$('imp-texto').value=['#FATURA Hipercard 2026-10','Mercado | 100,00 | Lanches'].join(String.fromCharCode(10));lerImportacaoUI();`);
+    confere('fatura inteira: lista o que sobrou no app (só do cartão)', no(`sobrandoNoApp(importacao.itens).map(x=>[x.desc,x.total,x.fechou])`), [['Netflix',44.9,true]]);
+    confere('fatura inteira: fatura fechada já vem marcada para sair', no(`$('imp-salvar').textContent`), 'Salvar: remover 1');
+    no(`salvarImportacao();`);
+    confere('fatura inteira: salvar remove do mês', no(`[S.lancamentos.map(l=>l.id).join(','),outbox.map(o=>o.acao).join(',')]`), ['sb1,sb3','deleteLancamentos']);
+    no(`impParcial=true;$('imp-texto').value=['#FATURA Hipercard 2026-10','Mercado | 100,00 | Lanches'].join(String.fromCharCode(10));lerImportacaoUI();`);
+    confere('só os últimos: não oferece remover nada', no(`!!document.querySelector('#imp-resultado .imp-sobra')`), false);
+    no(`impParcial=false;$('imp-texto').value='';lerImportacaoUI();S.lancamentos=__s0;outbox=[];`);
+
+    // valor total de conta dividida
+    no(`window.__s0=S.lancamentos;S.lancamentos=[
+      {id:'vt1',desc:'Aluguel (Div.)',mesChave:'2026-12',valor:600,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Contas da casa',parcelas:1,parcelaAtual:1,grupoId:'vt-1',pago:false},
+      {id:'vt2',desc:'Aluguel (Div.)',mesChave:'2026-12',valor:400,responsavel:'Cindhy Medeiros',cartao:'Sem cartão',categoria:'Contas da casa',parcelas:1,parcelaAtual:1,grupoId:'vt-2',pago:false},
+      {id:'vt3',desc:'Aluguel (Div.)',mesChave:'2026-11',valor:500,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Contas da casa',parcelas:1,parcelaAtual:1,grupoId:'vt-3',pago:false}];outbox=[];`);
+    confere('conta dividida: acha as partes do mesmo mês', no(`partesDaConta(S.lancamentos[0]).map(l=>l.id)`), ['vt1','vt2']);
+    no(`ajustarTotalConta(partesDaConta(S.lancamentos[0]),1250);`);
+    confere('conta dividida: total novo na mesma proporção', no(`S.lancamentos.map(l=>l.valor)`), [750,500,500]);
+    confere('conta dividida: vai para a fila', no(`outbox.filter(o=>o.acao==='updateLancamento').length`), 2);
+    confere('repartir em centavos fecha o total', no(`repartirProporcional(100,[1,1,1])`), [33.33,33.33,33.34]);
+    no(`S.lancamentos=__s0;outbox=[];`);
+
     // terminam neste mês: só a última parcela (N/N) de compra em 2x ou mais
     no(`S.lancamentos.push(
       ...[1,2,3,4].map(k=>({id:'t1'+k,desc:'Geladeira',mesChave:chaveDesloc('2026-08',k-1),valor:200,responsavel:'Fernando Lopes',cartao:'Nubank',categoria:'Casa',parcelas:4,parcelaAtual:k,grupoId:'T1',pago:false})),

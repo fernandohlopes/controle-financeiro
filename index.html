@@ -627,6 +627,11 @@ details.filtros-box[open]>summary::after{content:'−'}
 .imp-st.corrigir{color:var(--amber);background:rgba(251,191,36,.1)}
 .imp-st.duvida{color:var(--gold2);background:var(--gold-dim)}
 .imp-obs{color:var(--text3)}
+.imp-sobra{margin-top:12px;border:1px solid rgba(248,113,113,.3);border-radius:10px;padding:10px 12px;background:rgba(248,113,113,.05)}
+.imp-sobra-tit{font-size:.84rem;color:var(--text);font-weight:600;margin-bottom:4px}
+.imp-sobra-item{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;font-size:.84rem;color:var(--text2);border-top:1px solid var(--border);cursor:pointer}
+.imp-sobra-item b{font-variant-numeric:tabular-nums;color:var(--text)}
+.imp-sobra-desc{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .imp-data{font-size:.72rem;color:var(--text3);font-weight:400;margin-left:4px}
 .imp-modo{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:.8rem;color:var(--text2);margin:10px 0 2px}
 .imp-modo>span{color:var(--text3)}
@@ -1981,9 +1986,20 @@ function definirPessoaPrincipal(nome){
    A receita cadastrada é só do usuário, então o saldo é
    receita − gastos dele. O que é de terceiros aparece à parte, porque
    não sai do bolso dele.                                              */
+/* Mês "em aberto": o calendário já virou, mas enquanto o mês anterior tiver
+   conta ou fatura sem pagar, o app continua mostrando ele (até 3 meses). */
+function mesEmAberto(){
+  let k=chaveHoje();
+  for(let i=0;i<3;i++){
+    const ant=chaveDesloc(k,-1);
+    if(!S.lancamentos.some(l=>l.mesChave===ant&&!l.pago))break;
+    k=ant;
+  }
+  return k;
+}
 function mesResumo(){
   const s=$('resumo-mes-filtro');
-  return (!s||!s.value||s.value==='atual')?chaveHoje():s.value;
+  return (!s||!s.value||s.value==='atual')?mesEmAberto():s.value;
 }
 const ehMeu=l=>!!pessoaPrincipal&&l.responsavel===pessoaPrincipal;
 const somaValores=a=>a.reduce((s,l)=>s+l.valor,0);
@@ -2043,8 +2059,10 @@ function variacao(atual,anterior,rotuloAnterior,gastoRuim){
 }
 function renderResumo(){
   const sel=$('resumo-mes-filtro');
-  const chaves=[...new Set([...S.lancamentos.map(l=>l.mesChave),...Object.keys(S.receitas),chaveHoje()].filter(Boolean))].sort().reverse();
-  preencherSelect(sel,[['atual','Mês atual'],...chaves.map(k=>[k,chaveExib(k)])],sel.value||'atual');
+  // do mais antigo para o mais novo
+  const chaves=[...new Set([...S.lancamentos.map(l=>l.mesChave),...Object.keys(S.receitas),chaveHoje()].filter(Boolean))].sort();
+  const aberto=mesEmAberto();
+  preencherSelect(sel,[['atual',aberto===chaveHoje()?'Mês atual':`Mês em aberto (${chaveCurta(aberto)})`],...chaves.map(k=>[k,chaveExib(k)])],sel.value||'atual');
 
   // filtro "Gastos de": Meus · Todos · cada pessoa
   const selP=$('resumo-pessoa-filtro');
@@ -2062,7 +2080,8 @@ function renderResumo(){
   const F=quem?agregado(chave,quem):A, FB=quem?agregado(anterior,quem):B;
   const rotAnt=chaveCurta(anterior);
   const varTxt=(at,ant,gastoRuim)=>variacao(at,ant,rotAnt,gastoRuim);
-  $('dash-sub').textContent=chaveExib(chave);
+  $('dash-sub').textContent=chaveExib(chave)+((sel.value||'atual')==='atual'&&chave<chaveHoje()
+    ?` · ainda tem conta em aberto; vira para ${chaveExib(chaveDesloc(chave,1)).split('/')[0]} quando tudo estiver pago`:'');
   $('boas-vindas').style.display=S.lancamentos.length?'none':'';
 
   // ── saldo (o número em destaque) — o sinal leva a cor; o valor fica em texto
@@ -2622,6 +2641,7 @@ function linhaPagamento(g,jaPago){
       <div class="settings-item-sub">${esc(g.sub)} · <b style="color:var(--text2)">${fmt(total)}</b></div>
     </div>
     <div class="settings-item-actions">
+      ${!jaPago&&g.tipo==='conta'?`<button class="btn btn-ghost btn-sm" data-act="valor-conta" data-ids="${esc(ids)}" title="Mudar o valor total">Valor</button>`:''}
       <button class="btn ${jaPago?'btn-ghost':'btn-success'} btn-sm" data-act="${jaPago?'despagar':'pagar'}" data-ids="${esc(ids)}" data-rotulo="${esc(g.rotulo)}" data-tipo="${g.tipo}">${jaPago?'Desfazer':'Pagar'}</button>
     </div></div>`;
 }
@@ -3587,15 +3607,38 @@ function classificarImportacao(itens,parcial=false){
   });
 }
 let importacao=null;
-/* Fixas do cartão/mês importado que nenhuma linha casou: podem cair
-   mais para o fim do mês (não é erro), mas é bom saber. */
-function faltamFixas(itens){
-  const usados=new Set();itens.forEach(i=>i.alvo&&i.alvo.itens.forEach(l=>usados.add(l.id)));
+/* Fatura inteira: lançamentos do mesmo cartão e mês que nenhuma linha
+   casou (assinatura que não cobrou, compra estornada...). Agrupados por
+   compra (partes de uma dividida juntas). Depois do fechamento já vêm
+   marcados para sair; antes, desmarcados (ainda pode entrar compra). */
+function sobrandoNoApp(itens){
+  const usados=new Set();
+  itens.forEach(i=>{if(i.alvo&&i.status!=='novo')i.alvo.itens.forEach(l=>usados.add(l.id));});
   const pares=[...new Set(itens.map(i=>i.cartao+'|'+i.mesChave))];
-  const faltam=S.lancamentos.filter(l=>ehRecorrente(l)&&!usados.has(l.id)&&pares.includes(l.cartao+'|'+l.mesChave));
-  if(!faltam.length)return'';
-  const nomesF=[...new Set(faltam.map(l=>semDiv(l.desc)))];
-  return `<div class="imp-fixas-falta">Fixas que ainda não apareceram nesta fatura: <b>${nomesF.map(esc).join(', ')}</b>. Se cobram mais para o fim do mês, é normal; elas continuam lançadas.</div>`;
+  const grupos={};
+  S.lancamentos.forEach(l=>{
+    if(usados.has(l.id)||!pares.includes(l.cartao+'|'+l.mesChave)||l.cartao==='Sem cartão')return;
+    const k=l.cartao+'|'+l.mesChave+'|'+chaveDesc(semDiv(l.desc))+'|'+(ehDividido(l)?baseGrupo(l.grupoId):l.id)+'|'+l.parcelaAtual;
+    (grupos[k]=grupos[k]||[]).push(l);
+  });
+  return Object.entries(grupos).map(([k,g])=>{
+    const fv=vencimentoDoMes(g[0].cartao,g[0].mesChave), fechou=!!(fv&&fv.fecha&&fv.fecha<new Date());
+    return{chave:k,itens:g,desc:semDiv(g[0].desc),total:r2(somaValores(g)),fechou,
+      fixa:ehRecorrente(g[0]),parc:g[0].parcelas>1?`${pad2(g[0].parcelaAtual)}/${pad2(g[0].parcelas)}`:''};
+  }).sort((a,b)=>b.total-a.total);
+}
+function blocoSobrando(importacao){
+  const lista=sobrandoNoApp(importacao.itens);
+  importacao.sobra=lista;
+  if(!importacao.remover)importacao.remover={};
+  lista.forEach(x=>{if(importacao.remover[x.chave]===undefined)importacao.remover[x.chave]=x.fechou;});
+  if(!lista.length)return'';
+  const fechou=lista.every(x=>x.fechou);
+  return `<div class="imp-sobra"><div class="imp-sobra-tit">No app, mas não veio na fatura (${lista.length}) · ${fmt(r2(lista.reduce((s,x)=>s+x.total,0)))}</div>
+    <div class="field-hint">${fechou?'A fatura já fechou: o que está marcado sai deste mês ao salvar.':'A fatura ainda não fechou: pode entrar compra até o fechamento. Marque só o que você tem certeza.'} Fixa removida aqui sai só deste mês.</div>
+    ${lista.map(x=>`<label class="imp-sobra-item"><input type="checkbox" class="imp-sobra-check" data-k="${esc(x.chave)}"${importacao.remover[x.chave]?' checked':''}>
+      <span class="imp-sobra-desc">${esc(x.desc)}${x.parc?` <span class="tag">${x.parc}</span>`:''}${x.fixa?' <span class="tag rec">fixa</span>':''}${x.itens.length>1?' <span class="imp-obs">(dividida)</span>':''}</span>
+      <b>${fmt(x.total)}</b></label>`).join('')}</div>`;
 }
 let impParcial=store.get(K.impParcial)==='1';
 function mostrarModoImportacao(){
@@ -3663,23 +3706,27 @@ function renderImportacao(){
   const listaAntes=el.querySelector('.imp-lista'), rolLista=listaAntes?listaAntes.scrollTop:0, rolPag=window.scrollY;
   setHtml(el,(itens.length?`<div class="imp-cab"><b>${esc(fatura)}</b><span>${cont.novo} novo(s) · ${cont.igual} já lançado(s) · ${cont.corrigir} a corrigir${cont.duvida?` · ${cont.duvida} para decidir`:''}</span></div>`:'')+
     ((avisos.length||(S.servidorV<4&&itens.some(i=>i.data)))?`<div class="imp-avisos">${avisos.map(a=>`<div>⚠ ${esc(a)}</div>`).join('')}${S.servidorV<4&&itens.some(i=>i.data)?'<div>⚠ Para guardar a data das compras (e não confundir compras iguais), atualize o Code.gs (veja o LEIAME).</div>':''}</div>`:'')+
-    (impParcial?'':faltamFixas(itens))+
-    `<div class="imp-lista">${linhas}</div>`);
+    `<div class="imp-lista">${linhas}</div>`+
+    (impParcial?'':blocoSobrando(importacao)));
   const listaDepois=el.querySelector('.imp-lista');if(listaDepois)listaDepois.scrollTop=rolLista;
   if(Math.abs(window.scrollY-rolPag)>1)window.scrollTo(0,rolPag);
   atualizarBotaoImportar();
 }
+const sobraMarcada=()=>importacao&&!impParcial&&importacao.sobra?importacao.sobra.filter(x=>importacao.remover[x.chave]):[];
 function atualizarBotaoImportar(){
   const b=$('imp-salvar');if(!b)return;
   const sel=importacao?importacao.itens.filter(i=>i.incluir&&(i.status!=='novo'||i.categoria)):[];
   const nov=sel.filter(i=>i.status==='novo').length, cor=sel.filter(i=>i.status==='corrigir'||i.status==='duvida').length;
-  b.disabled=!sel.length;
-  b.textContent=sel.length?(nov?`Salvar: ${nov} novo(s)${cor?` e ${cor} correção(ões)`:''}`:`Salvar: ${cor} correção(ões)`):'Salvar importação';
+  const rem=sobraMarcada().length;
+  b.disabled=!sel.length&&!rem;
+  const partes=[nov&&`${nov} novo(s)`,cor&&`${cor} correção(ões)`,rem&&`remover ${rem}`].filter(Boolean);
+  b.textContent=partes.length?'Salvar: '+partes.join(' · '):'Salvar importação';
 }
 function salvarImportacao(){
   if(!importacao)return;
   const sel=importacao.itens.filter(i=>i.incluir&&(i.status!=='novo'||i.categoria));
   const novos=[],correcoes=[],apagar=[];
+  const sobra=sobraMarcada();sobra.forEach(x=>x.itens.forEach(l=>apagar.push(l.id)));
   sel.forEach(it=>{
     if(it.status==='duvida'){
       if(!it.ajustaN||it.ehOutro)return;
@@ -3725,7 +3772,7 @@ function salvarImportacao(){
   if(apagar.length)enfileirar('deleteLancamentos',{ids:apagar});
   render();processarFila();
   const qtdNovos=sel.filter(i=>i.status==='novo').length, qtdCor=sel.filter(i=>i.status==='corrigir').length, qtdAj=sel.filter(i=>i.status==='duvida').length;
-  toast(`Importado: ${qtdNovos} compra(s) nova(s)${qtdCor?`, ${qtdCor} valor(es) corrigido(s)`:''}${qtdAj?`, ${qtdAj} parcelamento(s) acertado(s)`:''}`,'success');
+  toast(`Importado: ${qtdNovos} compra(s) nova(s)${qtdCor?`, ${qtdCor} valor(es) corrigido(s)`:''}${qtdAj?`, ${qtdAj} parcelamento(s) acertado(s)`:''}${sobra.length?`, ${sobra.length} removida(s) do mês`:''}`,'success');
   const fixas=sel.filter(i=>i.status==='corrigir'&&i.regraFixa&&i.atualizaFixa);
   $('imp-texto').value='';importacao=null;renderImportacao();
   // preço novo da fixa vale daqui para frente (precisa de internet)
@@ -3879,6 +3926,7 @@ function linhaEdicao(l){
       <label class="edit-venc" id="e-venc-box"${semCartaoL(l)?'':' hidden'}>Data de vencimento<input type="date" id="e-venc" class="inp" value="${esc(l.vencimento||'')}"></label>
       <select id="e-cat" class="inp" aria-label="Categoria">${op(nomes(S.categorias,l.categoria),l.categoria)}</select>
       <input type="text" id="e-val" class="inp" value="${fmtNum(l.valor)}" inputmode="decimal" autocomplete="off" aria-label="Valor" data-dinheiro>
+      ${(()=>{const pt=partesDaConta(l);return pt.length>1?`<label class="edit-venc">Valor total da conta (${pt.map(x=>primeiroNome(x.responsavel)).join(' + ')})<input type="text" id="e-total" class="inp" value="${fmtNum(r2(somaValores(pt)))}" data-orig="${fmtNum(r2(somaValores(pt)))}" inputmode="decimal" autocomplete="off" data-dinheiro></label>`:'';})()}
       <details class="edit-div" id="e-div-box">
         <summary>Dividir com outras pessoas</summary>
         <div class="edit-div-corpo">
@@ -3897,7 +3945,55 @@ function linhaEdicao(l){
       </div>
     </div></div>`;
 }
-const CAMPOS_EDICAO=['e-desc','e-mes','e-ano','e-resp','e-car','e-cat','e-val','e-venc'];
+const CAMPOS_EDICAO=['e-desc','e-mes','e-ano','e-resp','e-car','e-cat','e-val','e-venc','e-total'];
+/* ── VALOR TOTAL DE UMA CONTA DIVIDIDA ──
+   Aluguel, condomínio, luz: o valor muda todo mês e é dividido. Você
+   digita o TOTAL e o app reparte entre as partes na mesma proporção de
+   antes (em centavos). Se for fixa e for o mês mais recente, o valor
+   novo vira o padrão dos próximos meses (o app "puxa do mês anterior"). */
+function partesDaConta(l){
+  if(!ehDividido(l))return [l];
+  const d=semDiv(l.desc).toLowerCase();
+  const g=S.lancamentos.filter(x=>ehDividido(x)&&x.mesChave===l.mesChave&&x.cartao===l.cartao&&x.categoria===l.categoria&&
+    semDiv(x.desc).toLowerCase()===d&&x.parcelaAtual===l.parcelaAtual&&x.parcelas===l.parcelas);
+  return g.length?g:[l];
+}
+function repartirProporcional(total,pesos){
+  const soma=pesos.reduce((s,v)=>s+v,0), n=pesos.length;
+  let falta=Math.round(total*100);
+  return pesos.map((v,i)=>{const c=i===n-1?falta:Math.round(total*100*(soma>0?v/soma:1/n));falta-=c;return c/100;});
+}
+async function ajustarTotalConta(partes,total){
+  if(!(total>=0))return toast('Valor inválido','error');
+  const cotas=repartirProporcional(total,partes.map(l=>l.valor));
+  const mudancas=partes.map((l,i)=>[l,{...l,valor:cotas[i]}]);
+  editandoId=null;versaoLocal++;
+  mudancas.forEach(([l,n])=>Object.assign(l,n));
+  salvarCache();
+  mudancas.forEach(([,n])=>enfileirar('updateLancamento',{item:paraAPI(n)}));
+  render();processarFila();
+  toast(partes.length>1?`${semDiv(partes[0].desc)}: total ${fmt(total)} — ${partes.map((l,i)=>`${primeiroNome(l.responsavel)} ${fmt(cotas[i])}`).join(' · ')}`
+    :`${partes[0].desc}: ${fmt(total)}`,'success');
+  // fixa no mês mais recente: o valor novo segue para os próximos meses
+  for(const l of partes){
+    const r=regraDe(l);if(!r)continue;
+    const maisNovo=!S.lancamentos.some(x=>x.grupoId===l.grupoId&&x.mesChave>l.mesChave);
+    if(maisNovo&&Math.abs((r.valor||0)-l.valor)>0.004&&navigator.onLine)
+      await gravarRecorrente({...r,valor:l.valor},true,`${semDiv(l.desc)}: próximos meses com ${fmt(r2(somaValores(partes)))} no total`);
+  }
+}
+function pedirTotalConta(ids){
+  const partes=String(ids).split(',').map(id=>S.lancamentos.find(l=>l.id===id)).filter(Boolean);
+  if(!partes.length)return;
+  const atual=r2(somaValores(partes));
+  const txt=prompt(`Valor total de "${semDiv(partes[0].desc)}" em ${chaveExib(partes[0].mesChave)}`+
+    (partes.length>1?` (o app divide entre ${partes.map(l=>primeiroNome(l.responsavel)).join(' e ')})`:'')+':',fmtNum(atual));
+  if(txt==null)return;
+  const v=parseValor(txt);
+  if(isNaN(v)||v<0)return toast('Valor inválido','error');
+  if(Math.abs(v-atual)<0.005)return;
+  ajustarTotalConta(partes,v);
+}
 /* ── ADIANTAR PARCELAS ──
    Quitou parcelas antes da hora (cartão, financiamento, empréstimo): as
    ÚLTIMAS parcelas em aberto saem dos meses seguintes e entram no mês em
@@ -4019,8 +4115,8 @@ function filtrados(){
   ).sort(cmp);
 }
 function renderExtrato(){
-  const alvo=filtroMesUsuario!==null?filtroMesUsuario:chaveHoje();
-  const chaves=[...new Set(S.lancamentos.map(l=>l.mesChave).filter(Boolean))].sort().reverse();
+  const alvo=filtroMesUsuario!==null?filtroMesUsuario:mesEmAberto();
+  const chaves=[...new Set(S.lancamentos.map(l=>l.mesChave).filter(Boolean))].sort();
   const fm=$('f_mes');
   preencherSelect(fm,[['Todos','Todos os meses'],...chaves.map(k=>[k,chaveExib(k)])],(alvo==='Todos'||chaves.includes(alvo))?alvo:'Todos');
   // vindo de um clique no painel: aplica os filtros pedidos (uma vez)
@@ -4083,6 +4179,13 @@ function renderExtrato(){
 }
 async function salvarEdicao(id){
   const item=S.lancamentos.find(l=>l.id===id);if(!item)return;
+  // mudou o total da conta dividida: reparte entre as partes
+  const tEl=$('e-total');
+  if(tEl&&tEl.value.trim()!==tEl.dataset.orig){
+    const t=parseValor(tEl.value);
+    if(isNaN(t)||t<0)return toast('Valor total inválido','error');
+    return ajustarTotalConta(partesDaConta(item),t);
+  }
   const desc=$('e-desc').value.trim(), valor=parseValor($('e-val').value);
   if(!desc)return toast('A descrição não pode ficar vazia','error');
   if(isNaN(valor)||valor<0)return toast('Valor inválido','error');
@@ -4884,6 +4987,7 @@ const ACOES={
   'excluir-grupo':el=>excluirGrupo(el.dataset.grupo),
   'alternar-pago':el=>alternarPago(el.dataset.id),
   'pagar':el=>pagarGrupo(el.dataset.ids,el.dataset.rotulo,true,el.dataset.tipo),
+  'valor-conta':el=>pedirTotalConta(el.dataset.ids),
   'despagar':el=>pagarGrupo(el.dataset.ids,el.dataset.rotulo,false,el.dataset.tipo),
   'salvar-limite':el=>salvarLimite(el.dataset.id,el.dataset.nome),
   'ver-extrato':el=>abrirExtratoFiltrado({cat:el.dataset.cat,cartao:el.dataset.cartao,resp:el.dataset.resp}),
@@ -4988,6 +5092,7 @@ document.querySelectorAll('input[name="imp-modo"]').forEach(r=>r.addEventListene
 mostrarModoImportacao();
 on('imp-texto','input',()=>{clearTimeout(window.__impT);window.__impT=setTimeout(lerImportacaoUI,350);});
 on('imp-resultado','change',e=>{
+  if(importacao&&e.target.classList.contains('imp-sobra-check')){importacao.remover[e.target.dataset.k]=e.target.checked;atualizarBotaoImportar();return;}
   const i=+e.target.dataset.i;if(!importacao||isNaN(i))return;const it=importacao.itens[i];
   if(e.target.classList.contains('imp-check'))it.incluir=e.target.checked;
   if(e.target.classList.contains('imp-cat')){it.categoria=e.target.value;it.incluir=true;}
