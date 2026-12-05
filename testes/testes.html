@@ -336,6 +336,16 @@ document.getElementById('app').addEventListener('load',()=>{
     confere('terminam no mês: só N/N de 2x ou mais (dividida uma vez, à vista fora)',
       no(`terminamNoMes('2026-11').filter(x=>['Geladeira','Cama','Pizza','Tênis'].includes(x.desc)).map(x=>[x.desc,x.valor])`),
       [['Geladeira',200],['Cama',100]]);
+    // link pessoal: o mesmo resumo do que termina
+    confere('link pessoal: o que termina e quanto libera', no(`(()=>{leituraDados=[
+      {descricao:'Geladeira',mes:'2026-11',valor:100,cartao:'Nubank',categoria:'Casa',parcelas:10,parcela_atual:10,pago:''},
+      {descricao:'Sofá (Div.)',mes:'2026-11',valor:'50',cartao:'Nubank',categoria:'Casa',parcelas:'3',parcela_atual:'3',pago:''},
+      {descricao:'Pizza',mes:'2026-11',valor:40,cartao:'Nubank',categoria:'Lanches',parcelas:1,parcela_atual:1,pago:''},
+      {descricao:'Tênis',mes:'2026-11',valor:80,cartao:'Nubank',categoria:'Roupas',parcelas:5,parcela_atual:2,pago:''},
+      {descricao:'Cama',mes:'2026-12',valor:70,cartao:'Nubank',categoria:'Casa',parcelas:2,parcela_atual:2,pago:''}];
+      $('leitura-mes-filtro').innerHTML='<option value="2026-11">x</option>';$('leitura-mes-filtro').value='2026-11';renderLeitura();
+      const el=$('leitura-termina');return[[...el.querySelectorAll('.settings-item-name')].map(x=>x.textContent).join(','),el.querySelector('.termina-total').textContent.includes(fmt(150)),/dezembro/i.test(el.textContent)];})()`), ['Geladeira,Sofá',true,true]);
+    no(`leituraDados=[];`);
     confere('terminam no mês: filtro de pessoa', no(`terminamNoMes('2026-11','Cindhy Medeiros').filter(x=>x.desc==='Cama').map(x=>x.valor)`), [50]);
     no(`const s0=S.lancamentos;S.lancamentos=s0.filter(l=>/^t[1-5]/.test(l.id));renderTermina('2026-11');window.__t=$('lista-termina').textContent;S.lancamentos=s0;`);
     confere('terminam no mês: total que libera em dezembro', no(`[__t.includes('Terminam em novembro'),__t.includes('Libera para dezembro'),__t.includes(fmt(300))]`), [true,true,true]);

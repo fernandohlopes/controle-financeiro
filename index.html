@@ -940,6 +940,7 @@ details.mais>summary,details.filtros-box>summary,details.edit-div>summary{text-t
     <div class="card-label">Lançamentos do mês</div>
     <div class="lancs" id="leitura-lista"></div>
   </div>
+  <div class="card"><div class="card-label">Parcelas que terminam</div><div class="settings-list" id="leitura-termina"></div></div>
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
@@ -2737,9 +2738,12 @@ function terminamNoMes(chave,quem=null){
   return Object.values(por).sort((a,b)=>b.valor-a.valor);
 }
 function renderTermina(chave,quem=null){
-  const lista=terminamNoMes(chave,quem), prox=chaveExib(chaveDesloc(chave,1)).split(/[\/ ]/)[0].toLowerCase();
+  setHtml($('lista-termina'),htmlTermina(chave,terminamNoMes(chave,quem)));
+}
+function htmlTermina(chave,lista){
+  const prox=chaveExib(chaveDesloc(chave,1)).split(/[\/ ]/)[0].toLowerCase();
   const total=r2(lista.reduce((s,x)=>s+x.valor,0));
-  setHtml($('lista-termina'),`<div class="termina-tit">Terminam em ${esc(chaveExib(chave).split(/[\/ ]/)[0].toLowerCase())}</div>`+
+  return(`<div class="termina-tit">Terminam em ${esc(chaveExib(chave).split(/[\/ ]/)[0].toLowerCase())}</div>`+
     (lista.length
       ?lista.map(x=>`<div class="settings-item termina-item">
           <div class="settings-item-info"><div class="settings-item-name">${esc(x.desc)}</div>
@@ -2747,6 +2751,18 @@ function renderTermina(chave,quem=null){
           <div class="settings-item-actions"><b style="font-variant-numeric:tabular-nums">${fmt(x.valor)}</b></div></div>`).join('')
         +`<div class="termina-total"><span>Libera para ${esc(prox)}</span><b>${fmt(total)}</b></div>`
       :'<div class="field-hint">Nenhuma parcela termina neste mês.</div>'));
+}
+/* Link pessoal: a mesma conta, com os dados que o servidor manda. */
+function terminamLeitura(d){
+  const por={};
+  d.forEach(l=>{
+    const n=parseInt(l.parcelas,10)||1, a=parseInt(l.parcela_atual,10)||1;
+    if(n<2||a!==n)return;
+    const desc=semDiv(String(l.descricao||'')), k=desc+'|'+n+'|'+(l.cartao||'');
+    const x=por[k]=por[k]||{desc,parcelas:n,cartao:l.cartao||'',valor:0};
+    x.valor=r2(x.valor+(Number(l.valor)||0));
+  });
+  return Object.values(por).sort((a,b)=>b.valor-a.valor);
 }
 
 /* ── EMPRÉSTIMOS (só você vê) ──
@@ -4921,6 +4937,7 @@ function renderLeitura(){
       <div class="lanc-meta">${chipParcela(parseInt(l.parcela_atual,10)||1,parseInt(l.parcelas,10)||1)}${l.cartao?`<span class="chip">${esc(l.cartao)}${tagVenc({cartao:l.cartao,pago:ehPago(l),vencimento:String(l.vencimento||'').slice(0,10)})}</span>`:''}<span class="chip">${esc(l.categoria)}</span></div>
     </div>`).join('')
     :'<div class="empty-state"><span class="icon">◦</span><p>Nenhum lançamento neste mês.</p></div>';
+  setHtml($('leitura-termina'),htmlTermina(chave,terminamLeitura(d)));
 }
 
 /* ═══════════════ PWA ═══════════════ */
