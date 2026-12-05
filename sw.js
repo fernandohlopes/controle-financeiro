@@ -5,7 +5,7 @@
      ficam no localStorage (cache + fila), não aqui.
    Ao publicar uma nova versão, incremente CACHE_VERSION. */
 
-const CACHE_VERSION = '8eea3ba2ef';
+const CACHE_VERSION = '4c0b8167b6';
 const CACHE_NAME = `controle-financeiro-${CACHE_VERSION}`;
 
 const SHELL = [
