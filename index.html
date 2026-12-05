@@ -614,18 +614,6 @@ details.filtros-box[open]>summary::after{content:'−'}
 .venc-tag.perto{color:var(--amber)}.venc-tag.atrasada{color:var(--red)}
 .chip.st-atrasada{background:rgba(248,113,113,.1);color:var(--red);border-color:rgba(248,113,113,.3)}
 .edit-venc{display:flex;flex-direction:column;gap:4px;font-size:.74rem;color:var(--text3)}
-.sim-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0 10px}
-.sim-form label{display:flex;flex-direction:column;gap:4px;font-size:.72rem;color:var(--text3);min-width:0}
-.sim-veredito{margin:12px 0 8px;padding:10px 12px;border-radius:10px;font-size:.9rem;line-height:1.4;border:1px solid var(--border)}
-.sim-veredito.ok{background:var(--green-dim);border-color:rgba(74,222,128,.3);color:var(--text)}
-.sim-veredito.nao{background:rgba(248,113,113,.08);border-color:rgba(248,113,113,.3);color:var(--text)}
-.sim-veredito b{font-weight:600}
-.sim-mes{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:2px 10px;align-items:baseline;padding:7px 2px;border-top:1px solid var(--border);font-size:.84rem}
-.sim-mes .k{color:var(--text2);font-weight:600}
-.sim-mes .conta{grid-column:2/4;grid-row:2;font-size:.72rem;color:var(--text3)}
-.sim-mes .sobra{font-variant-numeric:tabular-nums;font-weight:600;color:var(--green);text-align:right}
-.sim-mes .sobra.neg{color:var(--red)}
-.sim-mes .tem{font-size:.72rem;color:var(--gold2)}
 .termina-total{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:6px;padding:10px 12px;border-radius:10px;background:var(--card2);border:1px solid var(--border);font-size:.84rem;color:var(--text2)}
 .termina-total b{color:var(--green);font-size:1.02rem;font-variant-numeric:tabular-nums;white-space:nowrap}
 .termina-tit{font-size:.74rem;color:var(--text3);margin:12px 0 4px;text-transform:uppercase;letter-spacing:.04em}
@@ -1101,18 +1089,6 @@ details.mais>summary,details.filtros-box>summary,details.edit-div>summary{text-t
       <div class="grafico" id="chart-futuro"></div>
       <div class="nota" id="nota-futuro"></div>
       <div class="settings-list" id="lista-termina"></div>
-    </div>
-
-    <div class="card span-6" id="card-sim">
-      <div class="card-label">Posso comprar? <span class="card-dica">simula nos seus próximos meses</span></div>
-      <div class="sim-form">
-        <label>Valor total<input type="text" id="sim-valor" class="inp" inputmode="decimal" autocomplete="off" placeholder="0,00" data-dinheiro></label>
-        <label>Parcelas<select id="sim-parcelas" class="inp"></select></label>
-        <label>Pagamento<select id="sim-cartao" class="inp"></select></label>
-        <label>De quem<select id="sim-quem" class="inp"></select></label>
-      </div>
-      <button class="btn btn-primary btn-sm" data-act="simular">Simular</button>
-      <div id="sim-resultado" aria-live="polite"></div>
     </div>
 
     <div class="card span-6">
@@ -2173,7 +2149,6 @@ function renderResumo(){
   renderTop(F);
   renderFuturo(chave,quem);
   renderTermina(chave,quem);
-  prepararSimulador();
 
   segmentos('seg-cartao',F.porCartao,S.cartoes,'Nenhum gasto neste mês.','cartao');
   segmentos('seg-pessoa',A.porPessoa,S.pessoas,'Nenhum gasto neste mês.','resp');
@@ -2744,82 +2719,6 @@ function renderFuturo(chave,quem=null){
   $('nota-futuro').textContent=algo
     ? `${fmt(meses[0].partes[0].v+meses[0].partes[1].v)} já comprometidos em ${chaveExib(meses[0].k)}${dequem}. Fixas pelo valor de hoje.`
     : '';
-}
-
-/* ── POSSO COMPRAR? ──
-   Sem IA: conta com os seus números. Para cada mês, a partir de hoje:
-     sobra = receita − contas já lançadas/fixas − gasto do dia a dia − compra
-   Receita: a do mês, se lançada; senão a última lançada.
-   Dia a dia: média do que é à vista e não fixo nos 3 meses anteriores
-   (ou o que já foi lançado de avulso no mês, se for maior).
-   Só os gastos da pessoa principal (o saldo do painel é o mesmo). */
-function fixasPrevistas(k,quem){
-  let f=0;
-  S.recorrentes.forEach(r=>{
-    if(!r.ativa||(quem&&r.responsavel!==quem)||!r.mesInicio||r.mesInicio>k||(r.mesFim&&k>r.mesFim))return;
-    if(!S.lancamentos.some(l=>l.mesChave===k&&l.grupoId===PREFIXO_REC+r.id))f+=r.valor;
-  });
-  return r2(f);
-}
-function simularCompra({valor,n,cartao,fracao=1,hoje=new Date()}){
-  const eu=pessoaPrincipal, atual=`${hoje.getFullYear()}-${pad2(hoje.getMonth()+1)}`;
-  const ft=cartao&&cartao!=='Sem cartão'?faturaDoCartao(cartao,hoje):null;
-  const inicio=ft?`${ft.ano}-${pad2(ft.mes)}`:atual;
-  const minha=r2(valor*fracao), parcelas=dividirValor(minha,n);
-  const meus=S.lancamentos.filter(l=>l.responsavel===eu);
-  // receita: a do mês ou a última lançada até ele
-  const recs=Object.keys(S.receitas).filter(k=>S.receitas[k]>0).sort();
-  const receitaDe=k=>{if(S.receitas[k]>0)return{v:S.receitas[k],est:false};const u=recs.filter(x=>x<=k).pop()||recs[recs.length-1];return{v:u?S.receitas[u]:0,est:true};};
-  // dia a dia: média dos avulsos (à vista, não fixos) dos 3 meses anteriores
-  const avulso=l=>!(l.parcelas>1)&&!ehRecorrente(l);
-  const ant=[1,2,3].map(i=>chaveDesloc(atual,-i)).filter(k=>meus.some(l=>l.mesChave===k));
-  const media=ant.length?r2(ant.reduce((s,k)=>s+somaValores(meus.filter(l=>l.mesChave===k&&avulso(l))),0)/ant.length):0;
-  const fim=chaveDesloc(inicio,n-1), ate=fim>chaveDesloc(atual,2)?fim:chaveDesloc(atual,2);
-  const meses=[];
-  for(let k=atual;k<=ate&&meses.length<14;k=chaveDesloc(k,1)){
-    const doMes=meus.filter(l=>l.mesChave===k);
-    const contas=r2(somaValores(doMes.filter(l=>!avulso(l)))+fixasPrevistas(k,eu));
-    // dia a dia: a média, ou o que já foi lançado no mês se passou dela
-    const diaADia=r2(Math.max(media,somaValores(doMes.filter(avulso))));
-    const i=mesesEntre(inicio,k), compra=i>=0&&i<n?parcelas[i]:0;
-    const rec=receitaDe(k);
-    meses.push({k,receita:rec.v,receitaEst:rec.est,contas,diaADia,compra,sobra:r2(rec.v-contas-diaADia-compra)});
-  }
-  const afetados=meses.filter(m=>m.compra>0);
-  const pior=afetados.reduce((p,m)=>!p||m.sobra<p.sobra?m:p,null);
-  return{meses,inicio,parcela:parcelas[0],minha,cabe:!!pior&&pior.sobra>=0,pior,media,semReceita:!recs.length};
-}
-function melhorParcelamento(op){
-  for(const n of [1,2,3,4,5,6,8,10,12,18,24]){if(n<op.n)continue;const r=simularCompra({...op,n});if(r.cabe)return n;}
-  return null;
-}
-function prepararSimulador(){
-  const pc=$('sim-parcelas');if(!pc)return;
-  if(!pc.options.length)preencherSelect(pc,[1,2,3,4,5,6,8,10,12,18,24].map(n=>[String(n),n===1?'À vista':n+'×']),'1');
-  preencherSelect($('sim-cartao'),[...S.cartoes.map(c=>[c.nome,c.nome]),['Sem cartão','Pix, débito ou boleto']],$('sim-cartao').value||cartaoPadrao()||'Sem cartão');
-  const outras=S.pessoas.filter(p=>p.nome!==pessoaPrincipal);
-  preencherSelect($('sim-quem'),[['1','Só minha'],...outras.map(p=>['0.5|'+p.nome,`Dividida com ${primeiroNome(p.nome)}`])],$('sim-quem').value||'1');
-}
-function renderSimulacao(){
-  const el=$('sim-resultado');
-  if(!pessoaPrincipal){setHtml(el,'<div class="field-hint">Escolha a "pessoa principal" em Ajustes para simular com os seus gastos.</div>');return;}
-  const valor=parseValor($('sim-valor').value);
-  if(!(valor>0)){setHtml(el,'<div class="field-hint">Digite o valor e toque em Simular.</div>');return;}
-  const op={valor,n:+$('sim-parcelas').value||1,cartao:$('sim-cartao').value,fracao:parseFloat($('sim-quem').value)||1};
-  const r=simularCompra(op);
-  const nome=k=>chaveCurta(k);
-  let ver;
-  if(r.semReceita)ver=`<div class="sim-veredito nao">Lance a receita de algum mês ("+ Receita") para o simulador saber quanto entra.</div>`;
-  else if(r.cabe)ver=`<div class="sim-veredito ok"><b>Cabe.</b> ${op.n>1?`${op.n}× de ${fmt(r.parcela)}`:fmt(r.minha)}${op.fracao<1?' (a sua parte)':''} a partir de ${esc(chaveExib(r.inicio))}. O mês mais apertado fica com <b>${fmt(r.pior.sobra)}</b> sobrando (${esc(nome(r.pior.k))}).</div>`;
-  else{
-    const m=melhorParcelamento(op);
-    ver=`<div class="sim-veredito nao"><b>Não cabe em ${op.n>1?op.n+'×':'1× (à vista)'}.</b> ${esc(nome(r.pior.k))} fica em <b>${fmt(r.pior.sobra)}</b>.${m?` Em <b>${m}×</b> de ${fmt(r2(r.minha/m))} cabe.`:' Nem em 24× cabe com o que você tem hoje.'}</div>`;
-  }
-  const linhas=r.meses.map(m=>`<div class="sim-mes"><span class="k">${esc(nome(m.k))}</span>
-      <span>${m.compra?`<span class="tem">compra ${fmt(m.compra)}</span>`:''}</span>
-      <span class="sobra${m.sobra<0?' neg':''}">${m.sobra<0?'−':''}${fmt(Math.abs(m.sobra))}</span>
-      <span class="conta">receita ${fmtCurto(m.receita)}${m.receitaEst?'*':''} − contas ${fmtCurto(m.contas)}${m.diaADia?` − dia a dia ${fmtCurto(m.diaADia)}`:''}${m.compra?` − compra ${fmtCurto(m.compra)}`:''}</span></div>`).join('');
-  setHtml(el,ver+linhas+`<div class="field-hint" style="margin-top:8px">Só os seus gastos. * receita repetida da última lançada. Dia a dia = média do que foi à vista nos últimos 3 meses (${fmt(r.media)}), ou o já lançado no mês se for maior.</div>`);
 }
 
 /* ── TERMINAM NESTE MÊS ──
@@ -5089,7 +4988,6 @@ const ACOES={
   'alternar-pago':el=>alternarPago(el.dataset.id),
   'pagar':el=>pagarGrupo(el.dataset.ids,el.dataset.rotulo,true,el.dataset.tipo),
   'valor-conta':el=>pedirTotalConta(el.dataset.ids),
-  simular:()=>renderSimulacao(),
   'despagar':el=>pagarGrupo(el.dataset.ids,el.dataset.rotulo,false,el.dataset.tipo),
   'salvar-limite':el=>salvarLimite(el.dataset.id,el.dataset.nome),
   'ver-extrato':el=>abrirExtratoFiltrado({cat:el.dataset.cat,cartao:el.dataset.cartao,resp:el.dataset.resp}),
@@ -5224,7 +5122,6 @@ on('usa_cartao','change',()=>{alternarCartao();ajustarMesPelaFatura();atualizarF
 on('cartao','change',()=>{ajustarMesPelaFatura();atualizarFormParcelas();});
 ['mes_referencia','ano_referencia'].forEach(id=>on(id,'change',()=>{mesTocado=true;atualizarFormParcelas();}));
 on('is_dividida','change',alternarDivisao);
-on('sim-valor','keydown',e=>{if(e.key==='Enter')renderSimulacao();});
 document.addEventListener('change',e=>{
   if(e.target&&e.target.id==='e-car'){const b=$('e-venc-box');if(b)b.hidden=e.target.value!=='Sem cartão';}
 });
