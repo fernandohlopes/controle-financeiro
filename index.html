@@ -4921,13 +4921,25 @@ async function sair({todos=false}={}){
 
 /* ═══════════════ MODO LEITURA ═══════════════ */
 let leituraDados=[];
+const leituraPago=l=>String(l.pago==null?'':l.pago).trim().toLowerCase()==='sim';
+/* Mesma regra do painel (mesEmAberto): o calendário vira, mas enquanto o
+   mês anterior tiver conta pendente o link continua nele (até 3 meses). */
+function mesLeituraInicial(dados,hoje=chaveHoje()){
+  let k=hoje;
+  for(let i=0;i<3;i++){
+    const ant=chaveDesloc(k,-1);
+    if(!dados.some(l=>normalizarMesChave(l.mes)===ant&&!leituraPago(l)))break;
+    k=ant;
+  }
+  return k;
+}
 function renderLeitura(){
   const chave=$('leitura-mes-filtro').value;
   const d=leituraDados.filter(l=>normalizarMesChave(l.mes)===chave);
   $('leitura-eyebrow').textContent='Total de '+chaveExib(chave);
   $('leitura-total').textContent=fmt(d.reduce((s,l)=>s+(Number(l.valor)||0),0));
   /* O servidor já mandava `pago`; agora a pessoa vê o que já foi acertado. */
-  const ehPago=l=>String(l.pago==null?'':l.pago).trim().toLowerCase()==='sim';
+  const ehPago=leituraPago;
   const aberto=d.filter(l=>!ehPago(l)).reduce((s,l)=>s+(Number(l.valor)||0),0);
   $('leitura-count').textContent=`${d.length} lançamento(s)`+
     (d.length?(aberto>0?` · ${fmt(aberto)} pendente`:' · tudo pago'):'');
@@ -5238,9 +5250,9 @@ window.addEventListener('storage',e=>{
       const d=await apiToken(token);
       $('leitura-nome').textContent=d.nome||'—';
       leituraDados=d.lancamentos||[];
-      const chaves=[...new Set([...leituraDados.map(l=>normalizarMesChave(l.mes)),chaveHoje()].filter(Boolean))].sort().reverse();
+      const chaves=[...new Set([...leituraDados.map(l=>normalizarMesChave(l.mes)),chaveHoje()].filter(Boolean))].sort();
       $('leitura-mes-filtro').innerHTML=chaves.map(k=>`<option value="${k}">${chaveExib(k)}</option>`).join('');
-      $('leitura-mes-filtro').value=chaves.includes(chaveHoje())?chaveHoje():chaves[0];
+      $('leitura-mes-filtro').value=mesLeituraInicial(leituraDados);
       renderLeitura();
     }catch(e){
       $('leitura-nome').textContent='Link inválido';

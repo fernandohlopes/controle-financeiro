@@ -346,6 +346,10 @@ document.getElementById('app').addEventListener('load',()=>{
       $('leitura-mes-filtro').innerHTML='<option value="2026-11">x</option>';$('leitura-mes-filtro').value='2026-11';renderLeitura();
       const el=$('leitura-termina');return[[...el.querySelectorAll('.settings-item-name')].map(x=>x.textContent).join(','),el.querySelector('.termina-total').textContent.includes(fmt(150)),/dezembro/i.test(el.textContent)];})()`), ['Geladeira,Sofá',true,true]);
     no(`leituraDados=[];`);
+    confere('link pessoal: mesmo mês em aberto do painel', no(`[
+      mesLeituraInicial([{mes:'2026-10',pago:''},{mes:'2026-11',pago:''},{mes:'2026-12',pago:''}],'2026-12'),
+      mesLeituraInicial([{mes:'2026-10',pago:'Sim'},{mes:'2026-11',pago:''},{mes:'2027-01',pago:''}],'2026-12'),
+      mesLeituraInicial([{mes:'2026-11',pago:'sim'},{mes:'2027-02',pago:''}],'2026-12')]`), ['2026-10','2026-11','2026-12']);
     confere('terminam no mês: filtro de pessoa', no(`terminamNoMes('2026-11','Cindhy Medeiros').filter(x=>x.desc==='Cama').map(x=>x.valor)`), [50]);
     no(`const s0=S.lancamentos;S.lancamentos=s0.filter(l=>/^t[1-5]/.test(l.id));renderTermina('2026-11');window.__t=$('lista-termina').textContent;S.lancamentos=s0;`);
     confere('terminam no mês: total que libera em dezembro', no(`[__t.includes('Terminam em novembro'),__t.includes('Libera para dezembro'),__t.includes(fmt(300))]`), [true,true,true]);
