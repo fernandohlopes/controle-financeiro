@@ -326,6 +326,18 @@ document.getElementById('app').addEventListener('load',()=>{
     confere('repartir em centavos fecha o total', no(`repartirProporcional(100,[1,1,1])`), [33.33,33.33,33.34]);
     no(`S.lancamentos=__s0;outbox=[];`);
 
+    // repetir todo mês: conta avulsa vira fixa a partir do mês seguinte
+    no(`window.__s0=S.lancamentos;S.lancamentos=[
+      {id:'rf1',desc:'Condomínio (Div.)',mesChave:'2026-11',valor:291.17,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Contas da casa',parcelas:1,parcelaAtual:1,grupoId:'X-Q4-1',pago:false,vencimento:'2026-11-10'},
+      {id:'rf2',desc:'Condomínio (Div.)',mesChave:'2026-11',valor:291.17,responsavel:'Cindhy Medeiros',cartao:'Sem cartão',categoria:'Contas da casa',parcelas:1,parcelaAtual:1,grupoId:'X-Q4-2',pago:false},
+      {id:'rf3',desc:'Luz (Div.)',mesChave:'2026-11',valor:188.75,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Contas da casa',parcelas:1,parcelaAtual:1,grupoId:'X-Q5-1',pago:false},
+      {id:'rf4',desc:'Luz (Div.)',mesChave:'2026-12',valor:190,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Contas da casa',parcelas:1,parcelaAtual:1,grupoId:'X-Q5-9',pago:false},
+      {id:'rf5',desc:'Carro',mesChave:'2026-11',valor:1078.63,responsavel:'Fernando Lopes',cartao:'Sem cartão',categoria:'Veículo',parcelas:48,parcelaAtual:10,grupoId:'X-I86',pago:false}];`);
+    confere('repetir todo mês: uma regra por parte, a partir do mês seguinte', no(`regrasParaFixa(S.lancamentos.slice(0,2)).map(r=>[r.responsavel,r.valor,r.mesInicio,r.diaVenc])`), [['Fernando Lopes',291.17,'2026-12',10],['Cindhy Medeiros',291.17,'2026-12',0]]);
+    confere('repetir todo mês: não duplica mês que já tem a conta', no(`regrasParaFixa([S.lancamentos[2]])[0].mesInicio`), '2027-01');
+    confere('repetir todo mês: parcelada e fixa não oferecem', no(`[podeRepetir([S.lancamentos[0]]),podeRepetir([S.lancamentos[4]]),podeRepetir([{...S.lancamentos[0],grupoId:'REC-1'}])]`), [true,false,false]);
+    no(`S.lancamentos=__s0;outbox=[];`);
+
     // terminam neste mês: só a última parcela (N/N) de compra em 2x ou mais
     no(`S.lancamentos.push(
       ...[1,2,3,4].map(k=>({id:'t1'+k,desc:'Geladeira',mesChave:chaveDesloc('2026-08',k-1),valor:200,responsavel:'Fernando Lopes',cartao:'Nubank',categoria:'Casa',parcelas:4,parcelaAtual:k,grupoId:'T1',pago:false})),

@@ -2652,6 +2652,7 @@ function linhaPagamento(g,jaPago){
     </div>
     <div class="settings-item-actions">
       ${!jaPago&&g.tipo==='conta'?`<button class="btn btn-ghost btn-sm" data-act="valor-conta" data-ids="${esc(ids)}" title="Mudar o valor total">Valor</button>`:''}
+      ${g.tipo==='conta'&&podeRepetir(g.itens)?`<button class="btn btn-ghost btn-sm" data-act="tornar-fixa" data-ids="${esc(ids)}" title="Lançar de novo nos próximos meses com o mesmo valor">Repetir todo mês</button>`:''}
       <button class="btn ${jaPago?'btn-ghost':'btn-success'} btn-sm" data-act="${jaPago?'despagar':'pagar'}" data-ids="${esc(ids)}" data-rotulo="${esc(g.rotulo)}" data-tipo="${g.tipo}">${jaPago?'Desfazer':'Pagar'}</button>
     </div></div>`;
 }
@@ -4522,6 +4523,49 @@ async function salvarFixaDoFormulario(){
   mudarPagina('extrato');
   toast(regras.length>1?`${regras.length} cobranças fixas criadas`:'Cobrança fixa criada — veja no extrato','success');
 }
+/* ── REPETIR TODO MÊS ──
+   Conta lançada avulsa (condomínio, luz...) vira cobrança fixa com o valor
+   deste mês: os próximos meses já vêm com ela, para ter uma noção. Quando a
+   conta chegar, "Valor" corrige o total (e passa a ser o padrão).
+   Dividida: uma regra por parte. Começa depois do último mês em que a conta
+   já existe, para não lançar em dobro. */
+// só conta à vista que não é fixa, nem empréstimo, nem saldo
+const podeRepetir=itens=>itens.every(l=>!(l.parcelas>1)&&!ehRecorrente(l)&&!/^(EMP|SALDO)-/.test(String(l.grupoId||'')));
+function regrasParaFixa(itens){
+  const nome=semDiv(itens[0].desc).toLowerCase();
+  return itens.map(l=>{
+    const cartao=l.cartao||'Sem cartão';
+    const ult=S.lancamentos.filter(x=>x.responsavel===l.responsavel&&semDiv(x.desc).toLowerCase()===nome&&
+      (x.cartao||'Sem cartão')===cartao&&x.mesChave>=l.mesChave).map(x=>x.mesChave).sort().pop()||l.mesChave;
+    return {id:uid(),desc:l.desc,valor:l.valor,responsavel:l.responsavel,cartao,categoria:l.categoria,
+      mesInicio:chaveDesloc(ult,1),mesFim:'',ultimoMes:'',ativa:true,
+      diaVenc:semCartaoL(l)&&ehDataISO(l.vencimento)?parseInt(l.vencimento.slice(8,10),10):0};
+  });
+}
+async function tornarFixa(ids){
+  const itens=String(ids||'').split(',').map(id=>S.lancamentos.find(l=>l.id===id)).filter(Boolean);
+  if(!itens.length||itens.some(ehRecorrente))return;
+  const regras=regrasParaFixa(itens), total=somaValores(itens), inicio=regras.map(r=>r.mesInicio).sort()[0];
+  if(!confirm(`Repetir "${semDiv(itens[0].desc)}" todo mês?
+
+`+
+    `A partir de ${chaveExib(inicio)} o app já lança ${fmt(total)}`+
+    (itens.length>1?` (${itens.map(l=>`${primeiroNome(l.responsavel)} ${fmt(l.valor)}`).join(' · ')})`:'')+
+    `, o valor deste mês.
+
+Quando a conta chegar, toque em "Valor" para corrigir o total.`))return;
+  if(!exigirOnline())return;
+  let ok=false;
+  await comOcupado(async()=>{
+    try{
+      await api('addRecorrentes',{itens:regras.map(recParaAPI)});
+      versaoLocal++;S.recorrentes.push(...regras);salvarCache();ok=true;
+    }catch(e){if(!e.sessao)toast(erroAmigavel(e),'error');}
+  });
+  if(!ok)return;
+  await recarregar({forcar:true});
+  toast(`${semDiv(itens[0].desc)}: repete todo mês a partir de ${chaveExib(inicio)}`,'success');
+}
 /* Depois de editar um lançamento fixo no extrato, oferece levar a mudança
    para os próximos meses (isto é, para a regra). */
 async function talvezAplicarAosProximos(item){
@@ -5033,6 +5077,7 @@ const ACOES={
   'alternar-pago':el=>alternarPago(el.dataset.id),
   'pagar':el=>pagarGrupo(el.dataset.ids,el.dataset.rotulo,true,el.dataset.tipo),
   'valor-conta':el=>pedirTotalConta(el.dataset.ids),
+  'tornar-fixa':el=>tornarFixa(el.dataset.ids),
   'despagar':el=>pagarGrupo(el.dataset.ids,el.dataset.rotulo,false,el.dataset.tipo),
   'salvar-limite':el=>salvarLimite(el.dataset.id,el.dataset.nome),
   'ver-extrato':el=>abrirExtratoFiltrado({cat:el.dataset.cat,cartao:el.dataset.cartao,resp:el.dataset.resp}),
